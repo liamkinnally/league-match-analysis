@@ -8,6 +8,9 @@ import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.web.servlet.FilterRegistrationBean;
+import org.springframework.context.annotation.Bean;
+import org.springframework.core.Ordered;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -17,6 +20,7 @@ import java.security.MessageDigest;
 @Component
 public final class ServiceAuthenticationFilter implements Filter {
     private static final String UNAUTHORIZED_BODY = "{\"error\":\"UNAUTHORIZED\"}";
+    private static final int FILTER_ORDER = Ordered.HIGHEST_PRECEDENCE + 10;
 
     private final boolean required;
     private final byte[] expectedAuthorization;
@@ -34,6 +38,13 @@ public final class ServiceAuthenticationFilter implements Filter {
         this.expectedAuthorization = token.isEmpty()
                 ? new byte[0]
                 : ("Bearer " + token).getBytes(StandardCharsets.US_ASCII);
+    }
+
+    @Bean
+    public FilterRegistrationBean<ServiceAuthenticationFilter> serviceAuthenticationFilterRegistration() {
+        var registration = new FilterRegistrationBean<>(this);
+        registration.setOrder(FILTER_ORDER);
+        return registration;
     }
 
     @Override
