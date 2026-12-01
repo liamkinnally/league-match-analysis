@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { backendFetch } from "./backend-transport";
+import { backendFetch, providerWorkFetch } from "./backend-transport";
 
 vi.mock("server-only", () => ({}));
 
@@ -14,7 +14,8 @@ it("constructs a same-origin request with only the configured bearer credential"
 
   await backendFetch("/api/v1/demo?view=full", {
     cache: "no-store",
-    headers: { Authorization: "Bearer browser-value", "X-Request-Kind": "demo" },
+    headers: { Authorization: "Bearer browser-value", "X-Request-Kind": "demo",
+      "X-League-Provider-Admission": `v1.${"a".repeat(64)}.${"b".repeat(64)}` },
   });
 
   const [request] = fetcher.mock.calls[0] as [Request];
@@ -22,8 +23,38 @@ it("constructs a same-origin request with only the configured bearer credential"
   expect(request.cache).toBe("no-store");
   expect(request.headers.get("authorization")).toBe("Bearer 0123456789abcdef0123456789abcdef");
   expect(request.headers.get("x-request-kind")).toBe("demo");
+  expect(request.headers.has("x-league-provider-admission")).toBe(false);
   expect(request.redirect).toBe("manual");
 });
+
+it("signs distinct trusted Vercel callers without accepting forwarding aliases", async () => {
+  vi.stubEnv("VERCEL", "1");
+  const fetcher = vi.fn().mockResolvedValue(new Response());
+  vi.stubGlobal("fetch", fetcher);
+  const call = (trusted: string, spoofed: string) => providerWorkFetch(new Request("https://site.test", {
+    headers: { "x-vercel-forwarded-for": trusted, "x-forwarded-for": spoofed },
+  }), "/api/v1/player-matches", { method: "POST" });
+  await call("198.51.100.8", "203.0.113.1");
+  await call("198.51.100.8", "203.0.113.2");
+  await call("198.51.100.9", "203.0.113.1");
+  const admissions = fetcher.mock.calls.map(([request]) =>
+    (request as Request).headers.get("x-league-provider-admission"));
+  expect(admissions[0]).toMatch(/^v1\.[0-9a-f]{64}\.[0-9a-f]{64}$/);
+  expect(admissions[1]).toBe(admissions[0]);
+  expect(admissions[2]).not.toBe(admissions[0]);
+});
+
+it.each([null, "spoof, 198.51.100.8", "not-an-ip"])(
+  "rejects unavailable Vercel caller metadata: %s",
+  async (caller) => {
+    vi.stubEnv("VERCEL", "1");
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher);
+    const headers = caller === null ? undefined : { "x-vercel-forwarded-for": caller };
+    await expect(providerWorkFetch(new Request("https://site.test", { headers }),
+      "/api/v1/player-matches", { method: "POST" })).rejects.toThrow("PROVIDER_CALLER_UNAVAILABLE");
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
 
 it.each(["https://foreign.example/api", "//foreign.example/api", "api/v1/demo", "/../admin"])(
   "refuses a non-local backend path: %s",

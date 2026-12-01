@@ -55,14 +55,14 @@ class PublicMatchLookupControllerTest {
         var request = new MockHttpServletRequest();
         request.setRemoteAddr("127.0.0.1");
         controller.submit(new PublicMatchLookupController.Request("Invented", "NA1"), request);
-        verify(service).submit("Invented", "NA1", 0, "NA1", "127.0.0.1");
+        verify(service).submit("Invented", "NA1", 0, "NA1", "peer:127.0.0.1");
     }
 
-    @Test void untrustedForwardedHeadersNeverChangeTheSharedSocketPeerBudget() {
+    @Test void untrustedForwardedHeadersNeverChangeTheFallbackSocketPeer() {
         var service = mock(PublicMatchLookupService.class);
         var controller = new PublicMatchLookupController(service, Clock.systemUTC());
-        when(service.submit("Invented", "NA1", 0, "NA1", "127.0.0.1")).thenThrow(
-                new PublicLookupException(429, "Shared ingress budget exhausted", null));
+        when(service.submit("Invented", "NA1", 0, "NA1", "peer:127.0.0.1")).thenThrow(
+                new PublicLookupException(429, "Caller budget exhausted", null));
         for (String spoofed : List.of("198.51.100.1", "203.0.113.2")) {
             var request = new MockHttpServletRequest();
             request.setRemoteAddr("127.0.0.1");
@@ -72,6 +72,6 @@ class PublicMatchLookupControllerTest {
             assertThatThrownBy(() -> controller.submit(new PublicMatchLookupController.Request("Invented", "NA1"), request))
                     .isInstanceOfSatisfying(PublicLookupException.class, error -> assertThat(error.status()).isEqualTo(429));
         }
-        verify(service, times(2)).submit("Invented", "NA1", 0, "NA1", "127.0.0.1");
+        verify(service, times(2)).submit("Invented", "NA1", 0, "NA1", "peer:127.0.0.1");
     }
 }

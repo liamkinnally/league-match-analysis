@@ -1,5 +1,6 @@
 package dev.leagueanalysis.ingestion.riot.adapter.in.web;
 
+import dev.leagueanalysis.config.ServiceAuthenticationFilter;
 import dev.leagueanalysis.ingestion.riot.application.*;
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.Clock;
@@ -18,7 +19,7 @@ public class PublicTimelineController {
         return response(service.timeline(matchId));
     }
     @PostMapping public ResponseEntity<TimelineLookup> request(@PathVariable String matchId, HttpServletRequest request) {
-        return response(service.requestTimeline(matchId, request.getRemoteAddr()));
+        return response(service.requestTimeline(matchId, ServiceAuthenticationFilter.providerCaller(request)));
     }
     private ResponseEntity<TimelineLookup> response(TimelineLookup value) {
         return ResponseEntity.status(value.status().equals("RUNNING") ? 202 : 200).header("Cache-Control", "no-store").body(value);

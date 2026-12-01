@@ -76,7 +76,7 @@ For a recurrence, find `RUNTIME_LEASE_LOST_RESTART_REQUIRED` in backend logs. It
 
 ### Frontend
 
-Vercel builds the `frontend` directory as a Next.js application. `BACKEND_URL`, `BACKEND_SERVICE_TOKEN` and policy/verification values are server-side configuration. The Riot API key never belongs in Vercel.
+Vercel builds the `frontend` directory as a Next.js application. `BACKEND_URL`, `BACKEND_SERVICE_TOKEN` and policy/verification values are server-side configuration. Provider-work routes also use Vercel's platform-owned `x-vercel-forwarded-for` value to derive a signed pseudonymous admission key; missing, ambiguous or invalid values fail before the backend credential is attached. The Riot API key never belongs in Vercel.
 
 ### PostgreSQL and backups
 

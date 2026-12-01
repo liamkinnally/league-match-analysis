@@ -167,4 +167,36 @@ class CurrentRankServiceTest {
         assertThat(service.load("OTHER_1").orElseThrow().queueType()).isNull();
         assertThat(service.load("ZZ1_1").orElseThrow().players().getFirst().status()).isEqualTo("unavailable");
     }
+
+    @Test void exhaustedCallerLeavesRankCapacityForAnotherCaller() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,java.util.stream.IntStream.rangeClosed(1,10)
+                .mapToObj(player->new RankRosterQuery.Player(player,id+"-"+player)).toList()));
+        var service=service();
+        assertThat(service.load("NA1_1","caller:a").orElseThrow().refreshing()).isTrue();
+        assertThat(service.load("NA1_2","caller:a").orElseThrow().refreshing()).isFalse();
+        assertThat(service.load("NA1_4","caller:b").orElseThrow().refreshing()).isTrue();
+        assertThat(pending).hasSize(20);
+    }
+
+    @Test void globalRankAdmissionLeavesExecutorReserve() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,java.util.stream.IntStream.rangeClosed(1,10)
+                .mapToObj(player->new RankRosterQuery.Player(player,id+"-"+player)).toList()));
+        var service=service();
+        for(int caller=0;caller<8;caller++)
+            assertThat(service.load("NA1_"+caller,"caller:"+caller).orElseThrow().refreshing()).isTrue();
+        assertThat(service.load("NA1_9","caller:9").orElseThrow().refreshing()).isFalse();
+        assertThat(pending).hasSize(80);
+    }
+
+    @Test void cachedRanksRemainReadableAfterCallerAdmissionIsExhausted() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,List.of(new RankRosterQuery.Player(1,id))));
+        body="[{\"queueType\":\"RANKED_SOLO_5x5\",\"tier\":\"GOLD\",\"rank\":\"II\",\"leaguePoints\":42}]";
+        var service=service();
+        service.load("NA1_1","caller:a");drain();
+        assertThat(service.load("NA1_2","caller:a").orElseThrow().refreshing()).isFalse();
+        var cached=service.load("NA1_1","caller:a").orElseThrow().players().getFirst();
+        assertThat(cached.tier()).isEqualTo("GOLD");
+        assertThat(cached.cached()).isTrue();
+        assertThat(pending).isEmpty();
+    }
 }

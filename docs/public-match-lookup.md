@@ -55,7 +55,7 @@ Storage retains only the bounded Challenger roster and enrichment plus current/p
 
 ### Player lookups
 
-One backend instance admits at most five active history/timeline jobs. A single worker processes account resolution, ID listing and one detail at a time, returning unfinished jobs to the queue between turns. This lets admitted accounts interleave rather than one page occupying the worker until completion. Active-request sharing is process-local.
+One backend instance admits at most five active history/timeline jobs and at most two from one caller. A single worker processes account resolution, ID listing and one detail at a time, returning unfinished jobs to the queue between turns. This lets admitted accounts interleave rather than one page occupying the worker until completion. Active-request sharing is process-local.
 
 The shared HTTP transport reserves calls atomically by provider host and endpoint, coordinating ingestion and current-rank requests. It starts conservatively at 20 calls per second and 100 per 120 seconds per host, then uses valid provider application/method limit headers. Exhausted budgets return local retry guidance without a network call or sleeping. Provider `Retry-After` blocks the relevant budget scope. Riot documents application and method limits per API key and region; the key does not have one combined worldwide request allowance. See [Riot rate limiting](https://developer.riotgames.com/docs/portal#web-apis_rate-limiting).
 
@@ -63,7 +63,7 @@ Public ingestion also persists a conservative cooldown by regional route so it s
 
 A public 429 keeps the current step retryable and schedules continuation after the cooldown, freeing the worker in the meantime. Jobs have a fifteen-minute active lifetime; interrupted or expired jobs preserve completed rows and require explicit retry. Restart marks unfinished public runs failed. The synchronous local full-ingestion endpoint remains separate.
 
-Each actual backend socket peer may create six new jobs per minute. Cache hits and active sharing do not consume that budget. `server.forward-headers-strategy=none` prevents browser-supplied forwarding or identity headers from creating additional budgets. Behind Next.js, visitors share its ingress budget. These controls support one backend process; multiple instances require coordinated admission and provider budgets.
+In the hosted topology, Next.js accepts exactly one Vercel-owned client address, derives a pseudonymous caller ID, and signs it with the server-only backend credential before forwarding provider work. Spring verifies that signature and never uses browser forwarding aliases as caller identities. Each caller may create three lookup jobs per two minutes and hold two active jobs; cache hits and active sharing do not consume that budget. Rank reads admit at most one stale-roster refresh batch per caller and eight globally per minute, limiting each window to eighty potential participants before the provider's existing single-flight, queue and transport bounds. `server.forward-headers-strategy=none` remains defense in depth. Private local runtimes use one conservative signed identity when configured with a token, or the backend socket peer otherwise. These process-local controls support one backend instance; multiple instances require coordinated admission and provider budgets.
 
 ## Test fixtures
 

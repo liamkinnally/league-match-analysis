@@ -18,6 +18,6 @@ export async function POST(request: Request): Promise<Response> {
     if (!isHistoryFilter(queueId)) return lookupError(400);
     const platform = "platform" in body ? body.platform : "NA1";
     if (!isPlatform(platform)) return lookupError(400);
-    return proxyLookup("", { gameName, tagLine, queueId, platform });
+    return proxyLookup(request, "", { gameName, tagLine, queueId, platform });
   } catch { return lookupError(400); }
 }

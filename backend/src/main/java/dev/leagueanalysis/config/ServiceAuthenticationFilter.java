@@ -7,19 +7,29 @@ import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletResponse;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.util.Collections;
+import java.util.HexFormat;
+import java.util.regex.Pattern;
 
 @Component
 public final class ServiceAuthenticationFilter implements Filter {
     private static final String UNAUTHORIZED_BODY = "{\"error\":\"UNAUTHORIZED\"}";
+    private static final String PROVIDER_ADMISSION_HEADER = "X-League-Provider-Admission";
+    private static final String PROVIDER_CALLER_ATTRIBUTE = ServiceAuthenticationFilter.class.getName() + ".providerCaller";
+    private static final Pattern PROVIDER_ADMISSION = Pattern.compile("v1\\.([0-9a-f]{64})\\.([0-9a-f]{64})");
 
     private final boolean required;
     private final byte[] expectedAuthorization;
+    private final byte[] signingKey;
 
     public ServiceAuthenticationFilter(
             @Value("${league-analysis.service-auth.required:false}") boolean required,
@@ -34,6 +44,7 @@ public final class ServiceAuthenticationFilter implements Filter {
         this.expectedAuthorization = token.isEmpty()
                 ? new byte[0]
                 : ("Bearer " + token).getBytes(StandardCharsets.US_ASCII);
+        this.signingKey = token.getBytes(StandardCharsets.US_ASCII);
     }
 
     @Override
@@ -41,15 +52,64 @@ public final class ServiceAuthenticationFilter implements Filter {
             throws IOException, ServletException {
         var httpRequest = (HttpServletRequest) request;
         var httpResponse = (HttpServletResponse) response;
-        if (!required || healthRequest(httpRequest) || authenticated(httpRequest)) {
-            chain.doFilter(request, response);
+        if (required && !healthRequest(httpRequest) && !authenticated(httpRequest)) {
+            unauthorized(httpResponse);
             return;
         }
-        httpResponse.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        httpResponse.setHeader("Cache-Control", "no-store");
-        httpResponse.setContentType("application/json");
-        httpResponse.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        httpResponse.getWriter().write(UNAUTHORIZED_BODY);
+        var providerCaller = verifiedProviderCaller(httpRequest);
+        if (providerCaller != null) httpRequest.setAttribute(PROVIDER_CALLER_ATTRIBUTE, providerCaller);
+        else if (!required) httpRequest.setAttribute(PROVIDER_CALLER_ATTRIBUTE, "peer:" + httpRequest.getRemoteAddr());
+        if (signingKey.length > 0 && providerWorkRequest(httpRequest) && providerCaller == null) {
+            unauthorized(httpResponse);
+            return;
+        }
+        chain.doFilter(request, response);
+    }
+
+    private static void unauthorized(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+        response.setHeader("Cache-Control", "no-store");
+        response.setContentType("application/json");
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write(UNAUTHORIZED_BODY);
+    }
+
+    /** Controllers use only this authenticated pseudonym for provider-work admission. */
+    public static String providerCaller(HttpServletRequest request) {
+        var caller = request.getAttribute(PROVIDER_CALLER_ATTRIBUTE);
+        return caller instanceof String value ? value : "peer:" + request.getRemoteAddr();
+    }
+
+    private String verifiedProviderCaller(HttpServletRequest request) {
+        if (signingKey.length == 0) return null;
+        var values = Collections.list(request.getHeaders(PROVIDER_ADMISSION_HEADER));
+        if (values.size() != 1) return null;
+        var matcher = PROVIDER_ADMISSION.matcher(values.getFirst());
+        if (!matcher.matches()) return null;
+        var expected = sign("league-analysis-provider-admission:v1:" + matcher.group(1));
+        var supplied = HexFormat.of().parseHex(matcher.group(2));
+        return MessageDigest.isEqual(expected, supplied) ? "caller:" + matcher.group(1) : null;
+    }
+
+    private byte[] sign(String value) {
+        try {
+            var mac = Mac.getInstance("HmacSHA256");
+            mac.init(new SecretKeySpec(signingKey, "HmacSHA256"));
+            return mac.doFinal(value.getBytes(StandardCharsets.US_ASCII));
+        } catch (GeneralSecurityException unavailable) {
+            throw new IllegalStateException("HMAC_SHA256_UNAVAILABLE", unavailable);
+        }
+    }
+
+    private static boolean providerWorkRequest(HttpServletRequest request) {
+        var method = request.getMethod();
+        // Spring may remove matrix parameters while matching controller paths; classify the same form here.
+        var uri = request.getRequestURI().replaceAll(";[^/]*", "");
+        if (method.equals("POST") && (uri.equals("/api/v1/player-matches")
+                || uri.startsWith("/api/v1/player-matches/"))) return true;
+        if (!uri.startsWith("/api/v1/matches/")) return false;
+        return method.equals("POST") && uri.endsWith("/timeline")
+                || (method.equals("GET") || method.equals("HEAD")) && uri.endsWith("/ranks");
     }
 
     private boolean authenticated(HttpServletRequest request) {

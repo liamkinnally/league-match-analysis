@@ -1,5 +1,6 @@
 package dev.leagueanalysis.analysis.profile;
 
+import dev.leagueanalysis.config.ServiceAuthenticationFilter;
 import dev.leagueanalysis.ingestion.riot.application.PublicMatchLookupService;
 import dev.leagueanalysis.ingestion.riot.application.PublicLookupException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,7 +23,7 @@ public class PlayerProfileController {
     @PostMapping("/{runId}/recent-record")
     public ResponseEntity<PlayerProfile> recent(@PathVariable UUID runId,HttpServletRequest request){
         profiles.load(runId,null); // Verify the bound stored identity before scheduling anything.
-        var result=lookup.recentRecord(runId,request.getRemoteAddr());
+        var result=lookup.recentRecord(runId,ServiceAuthenticationFilter.providerCaller(request));
         return ResponseEntity.status(result.httpStatus()).header("Cache-Control","no-store").body(profiles.load(runId,null));
     }
     @ExceptionHandler(PublicLookupException.class)
