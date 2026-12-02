@@ -10,6 +10,8 @@ import dev.leagueanalysis.support.PublicLookupGatewayFixture;
 import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -41,50 +43,53 @@ class AramHistoryIntegrationTest {
         return service.get(request.lookup().runId());
     }
 
-    @Test void bothAramMapsRetainSummaryAndTimelineWithoutSrGeographyLanesOrObjectives() {
-        for (int map : List.of(12, 14)) {
-            gateway.aramMapId = map;
-            var page = submit("Lookup" + (7500000000L + map), 450);
-            assertThat(page.status()).isEqualTo("COMPLETE");
-            assertThat(page.matches()).hasSize(1);
-            var match = page.matches().getFirst();
-            assertThat(match.queueId()).isEqualTo(450);
-            assertThat(match.position()).isEqualTo("UNKNOWN");
-            assertThat(match.timelineAvailable()).isFalse();
-            assertThat(store.hasSummary(match.matchId(), PublicLookupGatewayFixture.PUUID, 450)).isTrue();
-            assertThat(store.hasSummary(match.matchId(), PublicLookupGatewayFixture.PUUID, 0)).isTrue();
-            gateway.calls.clear();
-            assertThat(service.submit(page.gameName(), "NA1", 450, "peer").lookup().runId()).isEqualTo(page.runId());
-            assertThat(gateway.calls).isEmpty();
-            var timeline = service.requestTimeline(match.matchId(), "peer"); drain();
-            assertThat(service.timeline(match.matchId()).status()).isEqualTo("AVAILABLE");
-            assertThat(jdbc.queryForObject("select queue_id from league_analysis.ingestion_run where id=?", Integer.class, timeline.runId())).isEqualTo(450);
-            assertThat(gateway.calls).containsExactly("timeline");
-            var view = development.load(match.matchId(), 6, 1).orElseThrow();
-            assertThat(view.summary().mapId()).isEqualTo(map);
-            assertThat(view.summary().gameMode()).isEqualTo("ARAM");
-            assertThat(view.timelineAvailable()).isTrue();
-            assertThat(view.samples()).isNotEmpty();
-            assertThat(view.teams()).allSatisfy(team -> assertThat(team.objectives()).containsOnlyKeys("tower", "inhibitor"));
-            assertThat(view.events()).noneMatch(event -> event.type().equals("ELITE_MONSTER_KILL"));
-            var location = new CoarseMapProjector().project(map, 5000, 5000);
-            assertThat(location.region()).isEqualTo(CoarseMapRegion.UNKNOWN);
-            assertThat(location.limitationCodes()).contains("UNSUPPORTED_MAP");
-        }
+    @ParameterizedTest
+    @ValueSource(ints = {12, 14})
+    void aramMapRetainsSummaryAndTimelineWithoutSrGeographyLanesOrObjectives(int map) {
+        gateway.aramMapId = map;
+        var page = submit("Lookup" + (7500000000L + map), 450);
+        assertThat(page.status()).isEqualTo("COMPLETE");
+        assertThat(page.matches()).hasSize(1);
+        var match = page.matches().getFirst();
+        assertThat(match.queueId()).isEqualTo(450);
+        assertThat(match.position()).isEqualTo("UNKNOWN");
+        assertThat(match.timelineAvailable()).isFalse();
+        assertThat(store.hasSummary(match.matchId(), PublicLookupGatewayFixture.PUUID, 450)).isTrue();
+        assertThat(store.hasSummary(match.matchId(), PublicLookupGatewayFixture.PUUID, 0)).isTrue();
+        gateway.calls.clear();
+        assertThat(service.submit(page.gameName(), "NA1", 450, "peer").lookup().runId()).isEqualTo(page.runId());
+        assertThat(gateway.calls).isEmpty();
+        var timeline = service.requestTimeline(match.matchId(), "peer"); drain();
+        assertThat(service.timeline(match.matchId()).status()).isEqualTo("AVAILABLE");
+        assertThat(jdbc.queryForObject("select queue_id from league_analysis.ingestion_run where id=?", Integer.class, timeline.runId())).isEqualTo(450);
+        assertThat(gateway.calls).containsExactly("timeline");
+        var view = development.load(match.matchId(), 6, 1).orElseThrow();
+        assertThat(view.summary().mapId()).isEqualTo(map);
+        assertThat(view.summary().gameMode()).isEqualTo("ARAM");
+        assertThat(view.timelineAvailable()).isTrue();
+        assertThat(view.samples()).isNotEmpty();
+        assertThat(view.teams()).allSatisfy(team -> assertThat(team.objectives()).containsOnlyKeys("tower", "inhibitor"));
+        assertThat(view.events()).noneMatch(event -> event.type().equals("ELITE_MONSTER_KILL"));
+        var location = new CoarseMapProjector().project(map, 5000, 5000);
+        assertThat(location.region()).isEqualTo(CoarseMapRegion.UNKNOWN);
+        assertThat(location.limitationCodes()).contains("UNSUPPORTED_MAP");
     }
 
-    @Test void mixedCurrentQueuesIncludeAramAndPreserveRawPaginationAndHistoricalLegacyQueues() {
+    @Test void mixedCurrentQueuesIncludeAramAndPreserveRawPagination() {
         var first = submit("History832", 0);
         assertThat(first.matches()).hasSize(14);
         assertThat(first.matches()).extracting(PublicMatchLookup.MatchSummary::queueId).contains(450).doesNotContain(430, 490);
         var next = service.older(first.runId(), "peer"); drain();
         assertThat(service.get(next.lookup().runId()).matches()).hasSize(11);
         assertThat(gateway.pages).containsExactly("0:0:20:" + clock.instant().getEpochSecond(), "0:20:20:" + clock.instant().getEpochSecond());
-        for (int legacy : List.of(430, 490)) {
-            var page = submit("Lookup" + (7600000000L + legacy), legacy);
-            assertThat(page.matches()).hasSize(1);
-            assertThat(page.matches().getFirst().queueId()).isEqualTo(legacy);
-        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {430, 490})
+    void historicalLegacyQueueRemainsAvailable(int legacy) {
+        var page = submit("Lookup" + (7600000000L + legacy), legacy);
+        assertThat(page.matches()).hasSize(1);
+        assertThat(page.matches().getFirst().queueId()).isEqualTo(legacy);
     }
 
     @Test void queueMapCompatibilityRejectsAramOnSrAndSrOnAram() {

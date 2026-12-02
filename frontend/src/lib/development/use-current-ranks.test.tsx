@@ -1,5 +1,6 @@
-import { renderHook, waitFor, act } from "@testing-library/react";
+import { render, renderHook, waitFor, act } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { AverageRank, RankDetails } from "../../components/match-development/ranks";
 import { useCurrentRanks } from "./use-current-ranks";
 import { parseCurrentRanks, parseMatchDevelopment } from "./response-guards";
 import { developmentFixture } from "../../test/match-development-fixture";
@@ -151,4 +152,109 @@ it("retains verified ranks and their timestamps if a later poll fails", async ()
     error: "LOOKUP_FAILED",
   });
   expect(result.current.players[1].status).toBe("unavailable");
+});
+
+it("shows stale ranks while deferred and resumes polling at the admission deadline", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2042-11-01T16:00:00Z"));
+  const retryAfterMs = 60000;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...body, retryAfterMs, players: [{ ...body.players[0], stale: true }] }))
+    .mockResolvedValueOnce(Response.json({ ...body, retryAfterMs: null, refreshing: true }))
+    .mockResolvedValueOnce(Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(() => useCurrentRanks(body.matchId, 420, [1], false));
+  await act(() => vi.advanceTimersByTimeAsync(59999));
+  expect(result.current.players[0]).toMatchObject({ status: "ranked", stale: true });
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(result.current.refreshing).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(result.current.refreshing).toBe(false);
+});
+
+it("cancels deferred retries on navigation and unmount", async () => {
+  vi.useFakeTimers();
+  const retryAfterMs = 60000;
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ ...body, retryAfterMs }))
+    .mockResolvedValueOnce(Response.json({ ...body, matchId: "NA1_other", retryAfterMs }));
+  vi.stubGlobal("fetch", fetcher);
+  const { rerender, unmount } = renderHook(
+    (id) => useCurrentRanks(id, 420, [1], false), { initialProps: body.matchId },
+  );
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  rerender("NA1_other");
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  unmount();
+  await act(() => vi.advanceTimersByTimeAsync(60000));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each(["soon", 0, -1, 1.5, 60001])("rejects invalid retry delay %s", (retryAfterMs) => {
+  expect(() => parseCurrentRanks({ ...body, retryAfterMs })).toThrow("INVALID_CURRENT_RANKS_RESPONSE");
+});
+
+it("polls active players for 30 seconds before waiting for deferred players", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async () => Response.json({
+    ...body,
+    retryAfterMs: 15000,
+    refreshing: true,
+    players: [{ ...body.players[0], stale: true }, { participantId: 2, status: "loading" }],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(() => useCurrentRanks(body.matchId, 420, [1, 2], false));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(29000));
+  expect(fetcher).toHaveBeenCalledTimes(31);
+  expect(result.current.players[0]).toMatchObject({ status: "ranked", stale: true });
+  await act(() => vi.advanceTimersByTimeAsync(14999));
+  expect(fetcher).toHaveBeenCalledTimes(31);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(fetcher).toHaveBeenCalledTimes(32);
+});
+
+it("backs off repeated short deferrals", async () => {
+  vi.useFakeTimers();
+  const fetcher = vi.fn(async () => Response.json({ ...body, retryAfterMs: 1 }));
+  vi.stubGlobal("fetch", fetcher);
+  renderHook(() => useCurrentRanks(body.matchId, 420, [1], false));
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(60000));
+  expect(fetcher.mock.calls.length).toBeLessThan(12);
+});
+
+it("shows that a cold roster will retry and keeps cached rank details", () => {
+  const ranks = parseCurrentRanks({ ...body, retryAfterMs: 10000, players: [{ participantId: 1, status: "unavailable" }] });
+  const summary = render(<AverageRank ranks={ranks} totalPlayers={1} />);
+  expect(summary.getByText("Retry scheduled")).toBeVisible();
+  const saved = parseCurrentRanks({ ...body, retryAfterMs: 10000, players: [{ ...body.players[0], stale: true }] });
+  const details = render(<RankDetails ranks={saved} totalPlayers={1} queueId={420} />);
+  expect(details.getByText(/Some ranks are stale/)).toBeInTheDocument();
+});
+
+it("gives newly admitted players a fresh polling window while other players are refreshing", async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const fetcher = vi.fn(async () => {
+    const elapsed = Date.now() - start;
+    if (elapsed >= 32000) return Response.json(body);
+    return Response.json({
+      ...body,
+      refreshing: true,
+      retryAfterMs: elapsed < 29000 ? 29000 - elapsed : null,
+      players: [{ participantId: 1, status: "loading" }, { participantId: 2, status: "unavailable" }],
+    });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const { result } = renderHook(() => useCurrentRanks(body.matchId, 420, [1, 2], false));
+  await act(() => vi.advanceTimersByTimeAsync(29000));
+  expect(result.current.refreshing).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(3000));
+  expect(result.current.players[0].status).toBe("ranked");
+  expect(result.current.refreshing).toBe(false);
 });

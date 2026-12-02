@@ -1,5 +1,6 @@
 package dev.leagueanalysis.ingestion.riot.adapter.in.web;
 
+import dev.leagueanalysis.config.ServiceAuthenticationFilter;
 import dev.leagueanalysis.ingestion.riot.application.PublicLookupException;
 import dev.leagueanalysis.ingestion.riot.application.PublicMatchLookup;
 import dev.leagueanalysis.ingestion.riot.application.PublicMatchLookupService;
@@ -30,19 +31,19 @@ public class PublicMatchLookupController {
     @PostMapping
     public ResponseEntity<PublicMatchLookup> submit(@RequestBody Request request, HttpServletRequest servlet) {
         var platform = dev.leagueanalysis.ingestion.riot.domain.RiotPlatform.parse(request.platform()).name();
-        var result = service.submit(request.gameName(), request.tagLine(), request.queueId() == null ? 0 : request.queueId(), platform, servlet.getRemoteAddr());
+        var result = service.submit(request.gameName(), request.tagLine(), request.queueId() == null ? 0 : request.queueId(), platform, ServiceAuthenticationFilter.providerCaller(servlet));
         return ResponseEntity.status(result.httpStatus()).header("Cache-Control", "no-store").body(result.lookup());
     }
 
     @PostMapping("/{runId}/older")
     public ResponseEntity<PublicMatchLookup> older(@PathVariable UUID runId, HttpServletRequest servlet) {
-        var result = service.older(runId, servlet.getRemoteAddr());
+        var result = service.older(runId, ServiceAuthenticationFilter.providerCaller(servlet));
         return ResponseEntity.status(result.httpStatus()).header("Cache-Control", "no-store").body(result.lookup());
     }
 
     @PostMapping("/{runId}/refresh")
     public ResponseEntity<PublicMatchLookup> refresh(@PathVariable UUID runId, HttpServletRequest servlet) {
-        var result = service.refresh(runId, servlet.getRemoteAddr());
+        var result = service.refresh(runId, ServiceAuthenticationFilter.providerCaller(servlet));
         return ResponseEntity.status(result.httpStatus()).header("Cache-Control", "no-store").body(result.lookup());
     }
 

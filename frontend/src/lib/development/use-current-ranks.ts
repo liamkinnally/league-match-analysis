@@ -19,7 +19,9 @@ export function useCurrentRanks(
     const ids = rosterKey.split(",").map(Number);
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    const deadline = Date.now() + 30000;
+    let deadline: number | null = null;
+    let waitingForAdmission = false;
+    let shortRetryFloor = 0;
     const poll = async () => {
       try {
         const response = await fetch(
@@ -43,7 +45,15 @@ export function useCurrentRanks(
               status: "unavailable",
             },
         );
-        const timedOut = Date.now() >= deadline;
+        if (controller.signal.aborted) return;
+        if (next.retryAfterMs == null && waitingForAdmission) {
+          deadline = null;
+          shortRetryFloor = 0;
+        }
+        waitingForAdmission = next.retryAfterMs != null;
+        if (!next.refreshing) deadline = null;
+        else deadline ??= performance.now() + 30000;
+        const timedOut = deadline !== null && performance.now() >= deadline;
         if (timedOut) {
           next.refreshing = false;
           next.players = next.players.map((p) =>
@@ -52,9 +62,19 @@ export function useCurrentRanks(
               : p,
           );
         }
-        if (controller.signal.aborted) return;
         setState(next);
-        if (next.refreshing) timer = setTimeout(poll, 1000);
+        if (next.refreshing) {
+          timer = setTimeout(poll, 1000);
+        } else if (next.retryAfterMs != null) {
+          let delay = next.retryAfterMs;
+          if (delay <= 1000) {
+            delay = Math.max(delay, shortRetryFloor);
+            shortRetryFloor = Math.min(60000, Math.max(1000, delay * 2));
+          } else {
+            shortRetryFloor = 0;
+          }
+          timer = setTimeout(poll, delay);
+        }
       } catch {
         if (!controller.signal.aborted)
           setState((previous) => ({

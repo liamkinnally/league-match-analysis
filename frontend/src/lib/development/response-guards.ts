@@ -207,6 +207,8 @@ export function parseCurrentRanks(value: unknown): CurrentRanks {
       value.queueType as string | null,
     ) ||
     !isBoolean(value.refreshing) ||
+    (value.retryAfterMs != null &&
+      (!isInteger(value.retryAfterMs) || value.retryAfterMs < 1 || value.retryAfterMs > 60000)) ||
     !Array.isArray(value.players) ||
     !value.players.every(
       (p) =>

@@ -68,11 +68,28 @@ class ServiceAuthenticationFilterIntegrationTest {
         verify(guard).requireHealthy();
     }
 
+    @Test
+    void providerAdmissionIsVerifiedBeforePrivacyAvailability() throws Exception {
+        String path = "/api/v1/matches/NA1_1/ranks";
+        String bearer = "Bearer " + TOKEN;
+        assertThat(send("GET", path, bearer).statusCode()).isEqualTo(401);
+        verify(guard, never()).requireHealthy();
+
+        String admission = ServiceAuthenticationFilterTest.admission("c".repeat(64));
+        assertThat(send("GET", path, bearer, admission).statusCode()).isEqualTo(503);
+        verify(guard).requireHealthy();
+    }
+
     private HttpResponse<Void> send(String method, String path, String authorization) throws Exception {
+        return send(method, path, authorization, null);
+    }
+
+    private HttpResponse<Void> send(String method, String path, String authorization, String admission) throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(5))
                 .method(method, HttpRequest.BodyPublishers.noBody());
         if (authorization != null) request.header("Authorization", authorization);
+        if (admission != null) request.header("X-League-Provider-Admission", admission);
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.discarding());
         }
