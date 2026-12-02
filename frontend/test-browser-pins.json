@@ -1,15 +1,15 @@
 {
-  "browserVersion": "157.0.8103.38",
+  "browserVersion": "158.0.8127.91",
   "chromeHashes": {
-    "mac-arm64": "3406b38b52b7d341d74450eb7b369be038c9fec9894c8b8a9e9e9f97333caf2f",
-    "mac-x64": "c6fcc2869b0d5a421e880d7bcdabe96e4261c4100e125fc4e4daf6346474efa6",
-    "linux-arm64": "5517510e61657ff43ee9ab804ecd1a499b3d5bd3caf72f097516bd6565ba5a17",
-    "linux64": "8cdeb344e9b2cefe59f4aea8d1d93d5d93054c03cde217665c16fc1f62e72a66",
-    "win32": "be61f767e50b6d94586710afa138535306084b438d9e30bee600a538e16a278a",
-    "win64": "ae0deef27d449e1d7529df7705d609bab102de48464da13567ed3dd2ee1a0586"
+    "mac-arm64": "696ffd751ec30de5fabaaf2d4a262a3fbc3ab2eda7df3b013cbde420e4cb47a1",
+    "mac-x64": "7dfff8539d15bd9b77f477c353e71e4e6a1ceba9d7095f6c7a9f91413d759ca3",
+    "linux-arm64": "b8e09d591194e35ff7ed9e39a250a499a356c1734cf2f9affad6fb119e7f7cf5",
+    "linux64": "698ca3c5923b1e35eb5dbcb2e7a698b9fb3d68a8dc7cc8d76ad8ca68d652391a",
+    "win32": "2dca4192a0b37d84f2d48168a401862d16d25b5cfc51ee7e03184d6ee82315c1",
+    "win64": "d23018c987aeb63a4c06694b6df4debe9ffbcd0a2235e6ad2af05a9d4414718b"
   },
   "visualShellHashes": {
-    "linux64": "deafffa74660b34853a4119c361fd427ac8c9fcb62db51ddb8a797cd83a4ba2d",
-    "linux-arm64": "b9b910a57b2a15eb3e55000a2339f93a973934a413ebfc6e585a50ec6c42fd6c"
+    "linux64": "95fd6e7f5c7244545102abd33ae7a01b58d84e19e646416a5a50f34d13c92a01",
+    "linux-arm64": "8d7a9a98ef485a4bf084381a46f54feb19636b7c7eb6d30ddac631ac2397d680"
   }
 }
