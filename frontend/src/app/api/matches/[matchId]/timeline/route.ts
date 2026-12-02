@@ -1,6 +1,6 @@
 import { acceptsEmptyCommand } from "../../../../../lib/request-body";
 import { matchIdPattern } from "../../../../../lib/player-lookup/regions";
-import { backendFetch } from "../../../../../lib/backend-transport";
+import { backendFetch, providerWorkFetch } from "../../../../../lib/backend-transport";
 import { parseTimeline } from "../../../../../lib/development/timeline";
 import { isSamplePreview } from "../../../../../lib/preview-mode";
 import { retryDate } from "../../../../../lib/player-lookup/types";
@@ -14,7 +14,8 @@ async function proxy(request: Request, { params }: { params: Promise<{ matchId: 
   }
   if (isSamplePreview()) return Response.json({ error: "TIMELINE_UNAVAILABLE" }, { status: 503, headers });
   try {
-    const response = await backendFetch(`/api/v1/matches/${matchId}/timeline`, {
+    const fetcher = request.method === "POST" ? providerWorkFetch.bind(null, request) : backendFetch;
+    const response = await fetcher(`/api/v1/matches/${matchId}/timeline`, {
       method: request.method, cache: "no-store", signal: AbortSignal.timeout(8000),
     });
     if (!response.ok) {
