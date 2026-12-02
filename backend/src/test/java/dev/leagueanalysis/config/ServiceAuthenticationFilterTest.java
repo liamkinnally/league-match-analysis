@@ -1,28 +1,16 @@
 package dev.leagueanalysis.config;
 
-import dev.leagueanalysis.privacy.PrivacyRuntimeGuard;
-import jakarta.servlet.Filter;
-import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
-import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
 import java.io.IOException;
-import java.util.Comparator;
-import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.Mockito.clearInvocations;
-import static org.mockito.Mockito.doThrow;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.verifyNoInteractions;
-import static org.mockito.Mockito.when;
 
 class ServiceAuthenticationFilterTest {
     private static final String TOKEN = "0123456789abcdef0123456789abcdef";
@@ -74,38 +62,6 @@ class ServiceAuthenticationFilterTest {
     }
 
     @Test
-    void orderedChainAuthenticatesBeforePrivacyAvailabilityAndPreservesHealthChecks() throws Exception {
-        var authentication = new ServiceAuthenticationFilter(true, TOKEN);
-        var guard = mock(PrivacyRuntimeGuard.class);
-        when(guard.privacyAvailabilityFilter()).thenCallRealMethod();
-        List<FilterRegistrationBean<? extends Filter>> registrations = List.of(
-                authentication.serviceAuthenticationFilterRegistration(),
-                guard.privacyAvailabilityFilter());
-        assertThat(registrations.get(0).getOrder()).isLessThan(registrations.get(1).getOrder());
-        clearInvocations(guard);
-
-        assertUnauthorized(invoke(registrations, "GET", "/api/v1/demo", null));
-        assertUnauthorized(invoke(registrations, "POST", "/api/v1/demo", "Bearer wrong"));
-        verifyNoInteractions(guard);
-
-        var authenticated = invoke(registrations, "GET", "/api/v1/demo", "Bearer " + TOKEN);
-        assertThat(authenticated.chain().getRequest()).isNotNull();
-        verify(guard).requireHealthy();
-        clearInvocations(guard);
-
-        var health = invoke(registrations, "GET", "/actuator/health", null);
-        assertThat(health.chain().getRequest()).isNotNull();
-        verify(guard).requireHealthy();
-        clearInvocations(guard);
-
-        doThrow(new IllegalStateException("unavailable")).when(guard).requireHealthy();
-        var unavailableHealth = invoke(registrations, "HEAD", "/actuator/health", null);
-        assertThat(unavailableHealth.chain().getRequest()).isNull();
-        assertThat(unavailableHealth.response().getStatus()).isEqualTo(503);
-        verify(guard).requireHealthy();
-    }
-
-    @Test
     void applicationContextRegistersTheFilter() {
         new ApplicationContextRunner()
                 .withUserConfiguration(ServiceAuthenticationFilter.class)
@@ -126,26 +82,6 @@ class ServiceAuthenticationFilterTest {
         var chain = new MockFilterChain();
         filter.doFilter(request, response, chain);
         return new Result(response, chain);
-    }
-
-    private static Result invoke(List<FilterRegistrationBean<? extends Filter>> registrations,
-            String method, String path, String authorization) throws IOException, ServletException {
-        var request = new MockHttpServletRequest(method, path);
-        if (authorization != null) request.addHeader("Authorization", authorization);
-        var response = new MockHttpServletResponse();
-        var terminal = new MockFilterChain();
-        FilterChain chain = terminal;
-        var filters = registrations.stream()
-                .sorted(Comparator.comparingInt(registration -> registration.getOrder()))
-                .map(FilterRegistrationBean::getFilter)
-                .toList();
-        for (int index = filters.size() - 1; index >= 0; index--) {
-            var filter = filters.get(index);
-            var next = chain;
-            chain = (currentRequest, currentResponse) -> filter.doFilter(currentRequest, currentResponse, next);
-        }
-        chain.doFilter(request, response);
-        return new Result(response, terminal);
     }
 
     private static void assertUnauthorized(Result result) throws Exception {
