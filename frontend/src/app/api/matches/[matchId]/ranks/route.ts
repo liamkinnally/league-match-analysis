@@ -1,16 +1,17 @@
 import { parseCurrentRanks } from "../../../../../lib/development/response-guards";
-import { backendFetch } from "../../../../../lib/backend-transport";
+import { providerWorkFetch } from "../../../../../lib/backend-transport";
 import { isSampleMatchRoute } from "../../../../../lib/development/route";
 
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ matchId: string }> },
 ) {
   const { matchId } = await params;
   if (isSampleMatchRoute(matchId) || !/^[A-Za-z0-9_-]{1,100}$/.test(matchId))
     return Response.json({ error: "INVALID_MATCH_ID" }, { status: 400 });
   try {
-    const response = await backendFetch(
+    const response = await providerWorkFetch(
+      request,
       `/api/v1/matches/${encodeURIComponent(matchId)}/ranks`,
       { cache: "no-store", signal: AbortSignal.timeout(8000) },
     );

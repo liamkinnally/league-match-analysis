@@ -7,5 +7,5 @@ export async function POST(request: Request, context: { params: Promise<{ runId:
   if (!runIdPattern.test(runId)) return lookupError(400);
   // These operations accept only the server-owned page handle, never pagination or provider options.
   if (!await acceptsEmptyCommand(request)) return lookupError(400);
-  return proxyLookup(`/${runId}/older`, undefined, "POST");
+  return proxyLookup(request, `/${runId}/older`, undefined, "POST");
 }
