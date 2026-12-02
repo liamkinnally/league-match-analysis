@@ -77,6 +77,16 @@ class PublicMatchLookupServiceTest {
         assertThat(service.submit("Sixth", "NA1", "sixth").httpStatus()).isEqualTo(202);
     }
 
+    @Test void oneCallerCannotOccupyEveryActiveLookupSlot() {
+        service.submit("First","NA1","caller:a");
+        service.submit("Second","NA1","caller:a");
+        assertThatThrownBy(()->service.submit("Third","NA1","caller:a"))
+                .isInstanceOfSatisfying(PublicLookupException.class,error->assertThat(error.status()).isEqualTo(429));
+        assertThat(service.submit("Other","NA1","caller:b").httpStatus()).isEqualTo(202);
+        work.remove().run();
+        assertThat(service.submit("Third","NA1","caller:a").httpStatus()).isEqualTo(202);
+    }
+
     @Test void servesCachedHistoryDuringCooldownAndWhenLiveLookupIsDisabled() {
         UUID id = UUID.randomUUID();
         var empty = new PublicMatchLookup(id, "Nobody", "NA1", "EMPTY", null, null, List.of());
@@ -90,9 +100,9 @@ class PublicMatchLookupServiceTest {
         disabled.close();
     }
 
-    @Test void boundsNewSubmissionsPerSocketPeerAndDisabledLookupDoesNoWork() {
-        for (int i = 0; i < 6; i++) { service.submit("Player" + i, "NA1", "peer"); work.remove().run(); }
-        assertThatThrownBy(() -> service.submit("Seventh", "NA1", "peer"))
+    @Test void boundsNewSubmissionsPerCallerAndDisabledLookupDoesNoWork() {
+        for (int i = 0; i < 3; i++) { service.submit("Player" + i, "NA1", "peer"); work.remove().run(); }
+        assertThatThrownBy(() -> service.submit("Fourth", "NA1", "peer"))
                 .isInstanceOf(PublicLookupException.class);
         var disabled = new PublicMatchLookupService(ingestion, store, clock, false, work::add);
         assertThatThrownBy(() -> disabled.submit("Player", "NA1", "other"))

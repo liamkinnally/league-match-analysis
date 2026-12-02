@@ -23,6 +23,7 @@ public class PublicMatchLookupService {
     private final ScheduledExecutorService timer;
     private final BiConsumer<Runnable, Duration> later;
     private final Map<RequestKey, UUID> active = new HashMap<>();
+    private final Map<UUID, String> activeCallers = new HashMap<>();
     private final Map<UUID, RiotIngestionCommand> pendingIdentities = new HashMap<>();
     private final Map<String, List<Instant>> submissions = new HashMap<>();
 
@@ -129,6 +130,7 @@ public class PublicMatchLookupService {
         var now = clock.instant();
         var id = store.startPublicRun(command, now);
         active.put(key, id);
+        activeCallers.put(id, peer);
         pendingIdentities.put(id, command);
         var history=ingestion.historyWork(id, command, store);
         PublicIngestionWork work=profiles==null?history:new HistoryWithProfile(id,history,now.plusSeconds(900));
@@ -184,6 +186,7 @@ public class PublicMatchLookupService {
         var id = store.startTimelineRun(matchId, now);
         var key = new RequestKey(dev.leagueanalysis.ingestion.riot.domain.RiotPlatform.fromMatchId(matchId).name(), "TIMELINE", matchId, "", 0, null);
         active.put(key, id);
+        activeCallers.put(id, peer);
         enqueue(key, id, ingestion.timelineWork(id, matchId, store), now.plusSeconds(900));
         recordAdmission(peer, now);
         return timeline(matchId);
@@ -195,13 +198,15 @@ public class PublicMatchLookupService {
         store.latestCooldown(platform).filter(time -> time.isAfter(now)).ifPresent(time -> {
             throw new PublicLookupException(429, "Riot is cooling down. Try again after the indicated time.", time);
         });
+        if (activeCallers.values().stream().filter(peer::equals).count() >= 2)
+            throw new PublicLookupException(429, "Too many active lookups for this caller. Try again shortly.", now.plusSeconds(2));
         if (active.size() >= 5) throw busy(now.plusSeconds(2));
-        // The socket peer is trusted; forwarded browser headers are not used as identities.
-        submissions.values().forEach(times -> times.removeIf(time -> !time.isAfter(now.minusSeconds(60))));
+        // Hosted callers are authenticated pseudonyms; private runtimes retain socket-peer fallback.
+        submissions.values().forEach(times -> times.removeIf(time -> !time.isAfter(now.minusSeconds(120))));
         submissions.entrySet().removeIf(entry -> entry.getValue().isEmpty());
         if (!submissions.containsKey(peer) && submissions.size() >= 4096) throw busy(now.plusSeconds(60));
         var times = submissions.getOrDefault(peer, List.of());
-        if (times.size() >= 6) throw new PublicLookupException(429, "Too many lookups from this connection. Try again shortly.", times.getFirst().plusSeconds(60));
+        if (times.size() >= 3) throw new PublicLookupException(429, "Too many lookups from this caller. Try again shortly.", times.getFirst().plusSeconds(120));
     }
 
     private void recordAdmission(String peer, Instant now) { submissions.computeIfAbsent(peer, ignored -> new ArrayList<>()).add(now); }
@@ -244,7 +249,9 @@ public class PublicMatchLookupService {
             finally {release(key, id);}
         }
     }
-    private synchronized void release(RequestKey key, UUID id) { active.remove(key, id); pendingIdentities.remove(id); }
+    private synchronized void release(RequestKey key, UUID id) {
+        active.remove(key, id); activeCallers.remove(id); pendingIdentities.remove(id);
+    }
 
     public synchronized PublicMatchLookup get(UUID runId) {
         var lookup = store.readPublicRun(runId).orElseThrow(() -> new PublicLookupException(404, "Lookup not found. Search again.", null));

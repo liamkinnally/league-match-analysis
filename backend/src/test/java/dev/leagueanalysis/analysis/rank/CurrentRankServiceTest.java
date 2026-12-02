@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.net.http.HttpHeaders;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
@@ -166,5 +167,61 @@ class CurrentRankServiceTest {
         assertThat(service.load("missing")).isEmpty();
         assertThat(service.load("OTHER_1").orElseThrow().queueType()).isNull();
         assertThat(service.load("ZZ1_1").orElseThrow().players().getFirst().status()).isEqualTo("unavailable");
+    }
+
+    @Test void exhaustedCallerLeavesRankCapacityForAnotherCaller() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,java.util.stream.IntStream.rangeClosed(1,10)
+                .mapToObj(player->new RankRosterQuery.Player(player,id+"-"+player)).toList()));
+        var service=service();
+        var retryAt = Instant.ofEpochMilli(now.get()).plusSeconds(60);
+        assertThat(service.load("NA1_1","caller:a").orElseThrow().refreshing()).isTrue();
+        var deferred = service.load("NA1_2","caller:a").orElseThrow();
+        assertThat(deferred.refreshing()).isFalse();
+        var wire = new ObjectMapper().valueToTree(deferred);
+        assertThat(wire.path("retryAfterMs").isIntegralNumber()).isTrue();
+        assertThat(wire.path("retryAfterMs").longValue()).isEqualTo(60_000);
+        assertThat(service.load("NA1_4","caller:b").orElseThrow().refreshing()).isTrue();
+        assertThat(pending).hasSize(20);
+        now.set(retryAt.toEpochMilli() - 1);
+        var beforeRetry = service.load("NA1_2","caller:a").orElseThrow();
+        assertThat(beforeRetry.refreshing()).isFalse();
+        assertThat(beforeRetry.retryAfterMs()).isEqualTo(1L);
+        now.incrementAndGet();
+        var recovered = service.load("NA1_2","caller:a").orElseThrow();
+        assertThat(recovered.refreshing()).isTrue();
+        assertThat(recovered.retryAfterMs()).isNull();
+    }
+
+    @Test void globalRankAdmissionLeavesExecutorReserve() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,java.util.stream.IntStream.rangeClosed(1,10)
+                .mapToObj(player->new RankRosterQuery.Player(player,id+"-"+player)).toList()));
+        var service=service();
+        var firstStart = Instant.ofEpochMilli(now.get());
+        for(int caller=0;caller<8;caller++) {
+            assertThat(service.load("NA1_"+caller,"caller:"+caller).orElseThrow().refreshing()).isTrue();
+            now.addAndGet(1_000);
+        }
+        var deferred = service.load("NA1_9","caller:9").orElseThrow();
+        assertThat(deferred.refreshing()).isFalse();
+        var bothLimits = service.load("NA1_9","caller:7").orElseThrow();
+        assertThat(deferred.retryAfterMs()).isEqualTo(52_000L);
+        assertThat(bothLimits.retryAfterMs()).isEqualTo(59_000L);
+        assertThat(pending).hasSize(80);
+        now.set(firstStart.plusSeconds(60).toEpochMilli());
+        assertThat(service.load("NA1_9","caller:9").orElseThrow().refreshing()).isTrue();
+    }
+
+    @Test void cachedRanksRemainReadableAfterCallerAdmissionIsExhausted() {
+        query=id->Optional.of(new RankRosterQuery.Roster(id,420,List.of(new RankRosterQuery.Player(1,id))));
+        body="[{\"queueType\":\"RANKED_SOLO_5x5\",\"tier\":\"GOLD\",\"rank\":\"II\",\"leaguePoints\":42}]";
+        var service=service();
+        service.load("NA1_1","caller:a");drain();
+        assertThat(service.load("NA1_2","caller:a").orElseThrow().refreshing()).isFalse();
+        var result=service.load("NA1_1","caller:a").orElseThrow();
+        assertThat(result.retryAfterMs()).isNull();
+        var cached=result.players().getFirst();
+        assertThat(cached.tier()).isEqualTo("GOLD");
+        assertThat(cached.cached()).isTrue();
+        assertThat(pending).isEmpty();
     }
 }

@@ -83,8 +83,11 @@ export function AverageRank({
 }) {
   if (!ranks.queueType) return null;
   const average = currentRankAverage(ranks.players, totalPlayers);
-  const label =
-    average.label ?? (ranks.refreshing ? "Loading…" : "Unavailable");
+  let label = average.label;
+  if (label == null) {
+    label = ranks.refreshing ? "Loading…" : "Unavailable";
+    if (!ranks.refreshing && ranks.retryAfterMs != null) label = "Retry scheduled";
+  }
   const prefix = sample ? "Sample" : "Current";
   return (
     <div className="refined-rank-average" aria-live="polite" aria-atomic="true">

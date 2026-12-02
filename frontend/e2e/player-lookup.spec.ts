@@ -214,7 +214,8 @@ for (const width of [1440, 390, 320]) {
 }
 
 test("ARAM history filters, paginates, restores loaded pages, and upgrades a deferred timeline", async ({ page, request }) => {
-  test.setTimeout(180000);
+  const admissionWindowMs = 120_000;
+  test.setTimeout(2 * admissionWindowMs + 90_000);
   await installDeterministicGameAssets(page);
   const seed = String(Date.now());
   const matchId = `NA1_${seed}45000`;
@@ -222,15 +223,7 @@ test("ARAM history filters, paginates, restores loaded pages, and upgrades a def
   page.on("pageerror", error => errors.push(error.message));
   await page.goto("/search");
   await page.getByLabel("Riot ID").fill(`History${seed}#NA1`);
-  await page.getByRole("button", { name: "Find matches" }).click();
-  const rows = page.getByRole("list", { name: "Recent match history" }).getByRole("listitem");
-  await expect(page.getByLabel("Queue Type")).toHaveValue("0");
-  await expect(rows).toHaveCount(14, { timeout: 40000 });
-  await expect(page.getByLabel("Queue Type")).toBeEnabled({ timeout: 40000 });
-  for (const label of ["Ranked Solo/Duo", "Ranked Flex", "Draft Pick", "Swiftplay", "ARAM"])
-    await expect(rows.filter({ hasText: label }).first()).toBeVisible();
-  // Every action shares the production admission policy; a suite crossing the minute boundary honors retry metadata.
-  const historyAction = async (action: () => Promise<unknown>) => {
+  const admittedHistoryAction = async (action: () => Promise<unknown>) => {
     const responsePromise = page.waitForResponse(r => r.url().includes("/api/player-matches") && r.request().method() === "POST");
     await action();
     let response = await responsePromise;
@@ -238,12 +231,23 @@ test("ARAM history filters, paginates, restores loaded pages, and upgrades a def
       const body = await response.json();
       const retryAt = Date.parse(body.retryNotBefore);
       expect(Number.isFinite(retryAt)).toBe(true);
-      await expect.poll(() => Date.now(), { timeout: 65000 }).toBeGreaterThanOrEqual(retryAt);
+      await expect.poll(() => Date.now(), { timeout: admissionWindowMs + 5_000 }).toBeGreaterThanOrEqual(retryAt);
       const retryResponse = page.waitForResponse(r => r.url().includes("/api/player-matches") && r.request().method() === "POST");
       await page.getByRole("button", { name: "Retry loading" }).click();
       response = await retryResponse;
     }
     expect([200, 202]).toContain(response.status());
+    return response;
+  };
+  await admittedHistoryAction(() => page.getByRole("button", { name: "Find matches" }).click());
+  const rows = page.getByRole("list", { name: "Recent match history" }).getByRole("listitem");
+  await expect(page.getByLabel("Queue Type")).toHaveValue("0");
+  await expect(rows).toHaveCount(14, { timeout: 40000 });
+  await expect(page.getByLabel("Queue Type")).toBeEnabled({ timeout: 40000 });
+  for (const label of ["Ranked Solo/Duo", "Ranked Flex", "Draft Pick", "Swiftplay", "ARAM"])
+    await expect(rows.filter({ hasText: label }).first()).toBeVisible();
+  const historyAction = async (action: () => Promise<unknown>) => {
+    const response = await admittedHistoryAction(action);
     const { runId } = await response.json();
     // Rows render before the asynchronous router navigation commits the restorable page URL.
     await expect(page).toHaveURL(new RegExp(`/summoners/na/History${seed}-NA1\\?runId=${runId}$`), { timeout: 40000 });
@@ -276,10 +280,9 @@ test("ARAM history filters, paginates, restores loaded pages, and upgrades a def
   const timelineResponse = await timelineStart;
   expect([200, 202, 429]).toContain(timelineResponse.status());
   if (timelineResponse.status() === 429) {
-    // The suite shares the real six-new-jobs/minute admission budget. Honor its retry deadline.
     const retry = page.getByRole("button", { name: "Retry timeline" });
     await expect(retry).toBeDisabled();
-    await expect(retry).toBeEnabled({ timeout: 65000 });
+    await expect(retry).toBeEnabled({ timeout: admissionWindowMs + 5_000 });
     await retry.click();
   }
   await page.setViewportSize({ width: 1440, height: 900 });

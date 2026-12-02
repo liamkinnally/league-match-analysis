@@ -144,6 +144,7 @@ export type CurrentRanks = {
   matchId: string;
   queueType: string | null;
   refreshing: boolean;
+  retryAfterMs?: number | null;
   players: PlayerRank[];
 };
 
